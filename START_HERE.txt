@@ -1,0 +1,16 @@
+GYMFLOW — QUICK START (JAVASCRIPT WEB APPLICATION)
+
+Requirements: Node.js 20+ and MySQL 8+.
+
+1. Import database/schema.sql into MySQL.
+2. In backend/: cp .env.example .env
+3. Edit backend/.env with your MySQL credentials and a strong JWT_SECRET.
+4. In backend/: npm install && npm run seed && npm run dev
+5. In a second terminal, open web/: npm install && npm run dev
+6. Open http://localhost:5173
+
+Demo admin: admin@gymflow.local
+Demo password: ChangeMe123!
+
+See README.md for trainer/member accounts, features, API routes and deployment notes.
+The project uses JavaScript for both the React web application and Node.js API.
