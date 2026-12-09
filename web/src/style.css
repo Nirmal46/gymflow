@@ -645,6 +645,50 @@ tbody tr:hover {
     font-weight: 700
 }
 
+.table-action.danger {
+    background: #fbeeea;
+    color: #a4472c
+}
+
+.assignment-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    gap: 12px;
+    align-items: end;
+    margin-top: 14px
+}
+
+.assignment-form label {
+    display: grid;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #78857d
+}
+
+.assignment-form select {
+    height: 38px;
+    border: 1px solid #e1e7e1;
+    border-radius: 6px;
+    padding: 0 10px;
+    background: #fff;
+    outline: none;
+    color: #344239;
+    font-size: 11px;
+    min-width: 0
+}
+
+.assignment-form select:focus {
+    border-color: #a6ce70;
+    box-shadow: 0 0 0 3px #edf6e3
+}
+
+@media(max-width:700px) {
+    .assignment-form {
+        grid-template-columns: 1fr
+    }
+}
+
 .form-card {
     background: #fff;
     border: 1px solid #e5ebe5;

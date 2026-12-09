@@ -20,7 +20,7 @@ const profileUser = async (id) => {
     if (!user) return null;
     let extra = {};
     if (user.role === 'member') {
-        const m = await one('SELECT date_of_birth, gender, address, emergency_contact, joined_on FROM members WHERE user_id=?', [id]);
+        const m = await one('SELECT date_of_birth, gender, address, emergency_contact, training_time, joined_on FROM members WHERE user_id=?', [id]);
         if (m) extra = m;
     } else if (user.role === 'trainer') {
         const t = await one('SELECT specialization, certification, hire_date FROM trainers WHERE user_id=?', [id]);
@@ -90,8 +90,8 @@ app.put('/api/auth/profile', auth, asyncRoute(async (req, res) => {
 
         if (req.user.role === 'member') {
             await q(
-                'INSERT INTO members(user_id,date_of_birth,gender,address,emergency_contact,joined_on) VALUES(?,?,?,?,?,CURDATE()) ON DUPLICATE KEY UPDATE date_of_birth=VALUES(date_of_birth),gender=VALUES(gender),address=VALUES(address),emergency_contact=VALUES(emergency_contact)',
-                [req.user.id, dob, gender, clean(b.address, 255), clean(b.emergency_contact, 120)]
+                'INSERT INTO members(user_id,date_of_birth,gender,address,emergency_contact,training_time,joined_on) VALUES(?,?,?,?,?,?,CURDATE()) ON DUPLICATE KEY UPDATE date_of_birth=VALUES(date_of_birth),gender=VALUES(gender),address=VALUES(address),emergency_contact=VALUES(emergency_contact),training_time=VALUES(training_time)',
+                [req.user.id, dob, gender, clean(b.address, 255), clean(b.emergency_contact, 120), clean(b.training_time, 40)]
             );
         } else if (req.user.role === 'trainer') {
             await q(
@@ -121,6 +121,7 @@ app.get('/api/dashboard', auth, asyncRoute(async (req, res) => {
              ORDER BY (ms.status = 'active') DESC, ms.end_date DESC
              LIMIT 1`, [req.user.id]);
         const daysLeft = membership ? Math.max(0, Math.ceil((new Date(membership.end_date) - Date.now()) / 86400000)) : null;
+        const me = await one('SELECT training_time FROM members WHERE user_id = ?', [req.user.id]);
         const [workouts, progress, payments, trainer, recentWorkouts, latestProgress] = await Promise.all([
             one('SELECT COUNT(*) count FROM workout_assignments wa JOIN members m ON m.id = wa.member_id WHERE m.user_id = ?', [req.user.id]),
             one('SELECT COUNT(*) count FROM fitness_progress fp JOIN members m ON m.id = fp.member_id WHERE m.user_id = ?', [req.user.id]),
@@ -144,6 +145,7 @@ app.get('/api/dashboard', auth, asyncRoute(async (req, res) => {
             membership: membership ? { ...membership, daysLeft } : null,
             counts: { workouts: workouts.count, progress: progress.count, payments: payments.count },
             trainer: trainer ? trainer.name : null,
+            training_time: me ? me.training_time : null,
             recentWorkouts,
             latestProgress
         });
@@ -153,9 +155,9 @@ app.get('/api/dashboard', auth, asyncRoute(async (req, res) => {
     res.json({ members: members.count, activeMemberships: active.count, trainers: trainers.count, monthlyRevenue: revenue.total, todayAttendance: today.count, expiringSoon: expiring.count });
 }));
 // US01 Members
-app.get('/api/members', auth, allow('admin'), asyncRoute(async (req, res) => res.json(await q(`SELECT m.id,m.user_id,u.full_name,u.email,u.phone,u.status,m.date_of_birth,m.gender,m.address,m.joined_on FROM members m JOIN users u ON u.id=m.user_id ORDER BY m.id DESC`))));
-app.post('/api/members', auth, allow('admin'), asyncRoute(async (req, res) => { const { full_name, email, password, phone, date_of_birth, gender, address, emergency_contact } = req.body; if (!full_name || !email || !password || password.length < 8) return res.status(400).json({ message: 'Name, email and a password of at least 8 characters are required' }); const hash = await bcrypt.hash(password, 12); const c = await db.getConnection(); try { await c.beginTransaction(); const [u] = await c.execute("INSERT INTO users(full_name,email,password_hash,role,phone) VALUES(?,?,?,'member',?)", [full_name, email.toLowerCase(), hash, phone || null]); const [m] = await c.execute('INSERT INTO members(user_id,date_of_birth,gender,address,emergency_contact,joined_on) VALUES(?,?,?,?,?,CURDATE())', [u.insertId, date_of_birth || null, gender || null, address || null, emergency_contact || null]); await c.commit(); res.status(201).json({ id: m.insertId, message: 'Member created' }); } catch (e) { await c.rollback(); throw e; } finally { c.release(); } }));
-app.put('/api/members/:id', auth, allow('admin'), asyncRoute(async (req, res) => { if (!positiveId(req.params.id)) return res.status(400).json({ message: 'Invalid member ID' }); const { full_name, email, phone, status, date_of_birth, gender, address, emergency_contact } = req.body; const m = await one('SELECT user_id FROM members WHERE id=?', [req.params.id]); if (!m) return res.status(404).json({ message: 'Member not found' }); await q('UPDATE users SET full_name=COALESCE(?,full_name),email=COALESCE(?,email),phone=COALESCE(?,phone),status=COALESCE(?,status) WHERE id=?', [full_name || null, email || null, phone || null, status || null, m.user_id]); await q('UPDATE members SET date_of_birth=COALESCE(?,date_of_birth),gender=COALESCE(?,gender),address=COALESCE(?,address),emergency_contact=COALESCE(?,emergency_contact) WHERE id=?', [date_of_birth || null, gender || null, address || null, emergency_contact || null, req.params.id]); res.json({ message: 'Member updated' }); }));
+app.get('/api/members', auth, allow('admin'), asyncRoute(async (req, res) => res.json(await q(`SELECT m.id,m.user_id,u.full_name,u.email,u.phone,u.status,m.date_of_birth,m.gender,m.address,m.emergency_contact,m.training_time,m.joined_on FROM members m JOIN users u ON u.id=m.user_id ORDER BY m.id DESC`))));
+app.post('/api/members', auth, allow('admin'), asyncRoute(async (req, res) => { const { full_name, email, password, phone, date_of_birth, gender, address, emergency_contact, training_time } = req.body; if (!full_name || !email || !password || password.length < 8) return res.status(400).json({ message: 'Name, email and a password of at least 8 characters are required' }); const hash = await bcrypt.hash(password, 12); const c = await db.getConnection(); try { await c.beginTransaction(); const [u] = await c.execute("INSERT INTO users(full_name,email,password_hash,role,phone) VALUES(?,?,?,'member',?)", [full_name, email.toLowerCase(), hash, phone || null]); const [m] = await c.execute('INSERT INTO members(user_id,date_of_birth,gender,address,emergency_contact,training_time,joined_on) VALUES(?,?,?,?,?,?,CURDATE())', [u.insertId, date_of_birth || null, gender || null, address || null, emergency_contact || null, training_time || null]); await c.commit(); res.status(201).json({ id: m.insertId, message: 'Member created' }); } catch (e) { await c.rollback(); throw e; } finally { c.release(); } }));
+app.put('/api/members/:id', auth, allow('admin'), asyncRoute(async (req, res) => { if (!positiveId(req.params.id)) return res.status(400).json({ message: 'Invalid member ID' }); const { full_name, email, phone, status, date_of_birth, gender, address, emergency_contact, training_time } = req.body; const m = await one('SELECT user_id FROM members WHERE id=?', [req.params.id]); if (!m) return res.status(404).json({ message: 'Member not found' }); await q('UPDATE users SET full_name=COALESCE(?,full_name),email=COALESCE(?,email),phone=COALESCE(?,phone),status=COALESCE(?,status) WHERE id=?', [full_name || null, email || null, phone || null, status || null, m.user_id]); await q('UPDATE members SET date_of_birth=COALESCE(?,date_of_birth),gender=COALESCE(?,gender),address=COALESCE(?,address),emergency_contact=COALESCE(?,emergency_contact),training_time=COALESCE(?,training_time) WHERE id=?', [date_of_birth || null, gender || null, address || null, emergency_contact || null, training_time || null, req.params.id]); res.json({ message: 'Member updated' }); }));
 app.delete('/api/members/:id', auth, allow('admin'), asyncRoute(async (req, res) => { const m = await one('SELECT user_id FROM members WHERE id=?', [req.params.id]); if (!m) return res.status(404).json({ message: 'Member not found' }); await q("UPDATE users SET status='inactive' WHERE id=?", [m.user_id]); res.json({ message: 'Member deactivated; historical records retained' }); }));
 // US02/03 plans and memberships
 app.get('/api/plans', auth, asyncRoute(async (req, res) => res.json(await q(req.user.role === 'admin' ? "SELECT * FROM membership_plans ORDER BY price" : "SELECT * FROM membership_plans WHERE status='active' ORDER BY price"))));
@@ -209,12 +211,42 @@ app.delete('/api/trainers/:id', auth, allow('admin'), asyncRoute(async (req, res
     res.json({ message: 'Trainer archived; historical records retained' });
 }));
 
-app.post('/api/trainer-assignments', auth, allow('admin'), asyncRoute(async (req, res) => { const { trainer_id, member_id } = req.body; await q('INSERT INTO trainer_assignments(trainer_id,member_id) VALUES(?,?)', [trainer_id, member_id]); res.status(201).json({ message: 'Trainer assigned to member' }); }));
+app.post('/api/trainer-assignments', auth, allow('admin'), asyncRoute(async (req, res) => {
+    const { trainer_id, member_id } = req.body;
+    if (!trainer_id || !member_id) return res.status(400).json({ message: 'Trainer ID and member ID are required' });
+    const t = await one('SELECT t.id, u.full_name name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?', [trainer_id]);
+    if (!t) return res.status(400).json({ message: 'Trainer not found' });
+    const m = await one('SELECT id FROM members WHERE id=?', [member_id]);
+    if (!m) return res.status(400).json({ message: 'Member not found' });
+    const dup = await one('SELECT id FROM trainer_assignments WHERE trainer_id=? AND member_id=?', [trainer_id, member_id]);
+    if (dup) return res.status(409).json({ message: 'This trainer is already assigned to this member' });
+    const count = await one('SELECT COUNT(*) count FROM trainer_assignments WHERE trainer_id=?', [trainer_id]);
+    if (+count.count >= 2) return res.status(409).json({ message: `Trainer limit reached — ${t.name} already has 2 members assigned (maximum 2 per trainer)` });
+    await q('INSERT INTO trainer_assignments(trainer_id,member_id) VALUES(?,?)', [trainer_id, member_id]);
+    res.status(201).json({ message: 'Trainer assigned to member' });
+}));
 app.get('/api/trainer-assignments', auth, asyncRoute(async (req, res) => { let sql = 'SELECT ta.id,t.id trainer_id,tu.full_name trainer_name,m.id member_id,mu.full_name member_name FROM trainer_assignments ta JOIN trainers t ON t.id=ta.trainer_id JOIN users tu ON tu.id=t.user_id JOIN members m ON m.id=ta.member_id JOIN users mu ON mu.id=m.user_id'; let p = []; if (req.user.role === 'trainer') { sql += ' WHERE tu.id=?'; p.push(req.user.id); } if (req.user.role === 'member') { sql += ' WHERE mu.id=?'; p.push(req.user.id); } res.json(await q(sql, p)); }));
 // US07/08 workouts and progress
 app.get('/api/workouts', auth, asyncRoute(async (req, res) => { let sql = 'SELECT wa.id assignment_id,wp.id,wp.title,wp.description,wp.difficulty,wa.member_id,mu.full_name member_name,tu.full_name trainer_name,wa.target_date,wa.assigned_at FROM workout_plans wp JOIN trainers t ON t.id=wp.trainer_id JOIN users tu ON tu.id=t.user_id LEFT JOIN workout_assignments wa ON wa.workout_plan_id=wp.id LEFT JOIN members m ON m.id=wa.member_id LEFT JOIN users mu ON mu.id=m.user_id'; let p = []; if (req.user.role === 'member') { sql += ' WHERE mu.id=?'; p.push(req.user.id); } if (req.user.role === 'trainer') { sql += ' WHERE tu.id=?'; p.push(req.user.id); } res.json(await q(sql + ' ORDER BY wp.created_at DESC', p)); }));
 app.post('/api/workouts', auth, allow('trainer', 'admin'), asyncRoute(async (req, res) => { const { title, description, difficulty, member_id, target_date } = req.body; let trainer = await one('SELECT id FROM trainers WHERE user_id=?', [req.user.id]); if (req.user.role === 'admin' && req.body.trainer_id) trainer = { id: req.body.trainer_id }; if (!trainer) return res.status(400).json({ message: 'Trainer profile is required' }); if (!title) return res.status(400).json({ message: 'Workout title is required' }); const r = await q('INSERT INTO workout_plans(trainer_id,title,description,difficulty) VALUES(?,?,?,?)', [trainer.id, title, description || null, difficulty || 'beginner']); if (member_id) await q('INSERT INTO workout_assignments(workout_plan_id,member_id,target_date) VALUES(?,?,?)', [r.insertId, member_id, target_date || null]); res.status(201).json({ id: r.insertId }); }));
 app.post('/api/workouts/:id/assign', auth, allow('trainer', 'admin'), asyncRoute(async (req, res) => { const { member_id, target_date } = req.body; const wp = await one('SELECT trainer_id FROM workout_plans WHERE id=?', [req.params.id]); if (!wp) return res.status(404).json({ message: 'Workout plan not found' }); if (req.user.role === 'trainer') { const t = await one('SELECT id FROM trainers WHERE user_id=?', [req.user.id]); if (!t || t.id !== wp.trainer_id) return res.status(403).json({ message: 'You can only assign your own workout plans' }); } await q('INSERT INTO workout_assignments(workout_plan_id,member_id,target_date) VALUES(?,?,?)', [req.params.id, member_id, target_date || null]); res.status(201).json({ message: 'Workout assigned' }); }));
+app.delete('/api/workouts/:id', auth, allow('admin'), asyncRoute(async (req, res) => {
+    const wp = await one('SELECT id, title FROM workout_plans WHERE id=?', [req.params.id]);
+    if (!wp) return res.status(404).json({ message: 'Workout plan not found' });
+    const c = await db.getConnection();
+    try {
+        await c.beginTransaction();
+        await c.execute('DELETE FROM workout_assignments WHERE workout_plan_id=?', [wp.id]);
+        await c.execute('DELETE FROM workout_plans WHERE id=?', [wp.id]);
+        await c.commit();
+    } catch (e) {
+        await c.rollback();
+        throw e;
+    } finally {
+        c.release();
+    }
+    res.json({ message: `Workout plan "${wp.title}" removed` });
+}));
 app.get('/api/progress', auth, asyncRoute(async (req, res) => { let sql = 'SELECT fp.*,u.full_name member_name FROM fitness_progress fp JOIN members m ON m.id=fp.member_id JOIN users u ON u.id=m.user_id'; let p = []; if (req.user.role === 'member') { sql += ' WHERE m.user_id=?'; p.push(req.user.id); } res.json(await q(sql + ' ORDER BY recorded_on DESC', p)); }));
 app.post('/api/progress', auth, asyncRoute(async (req, res) => { const { member_id, weight_kg, body_fat_percent, notes, recorded_on } = req.body; let target = member_id; if (req.user.role === 'member') { target = await one('SELECT id FROM members WHERE user_id=?', [req.user.id]); target = target?.id; } if (!positiveId(target)) return res.status(400).json({ message: 'Member is required' }); const r = await q('INSERT INTO fitness_progress(member_id,recorded_on,weight_kg,body_fat_percent,notes,recorded_by) VALUES(?,COALESCE(?,CURDATE()),?,?,?,?)', [target, recorded_on || null, weight_kg || null, body_fat_percent || null, notes || null, req.user.id]); res.status(201).json({ id: r.insertId }); }));
 // US09 equipment and maintenance

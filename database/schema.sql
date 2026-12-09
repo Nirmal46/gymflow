@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS members (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
  user_id BIGINT UNSIGNED NOT NULL UNIQUE,
- date_of_birth DATE NULL, gender VARCHAR(30), address VARCHAR(255), emergency_contact VARCHAR(120),
+ date_of_birth DATE NULL, gender VARCHAR(30), address VARCHAR(255), emergency_contact VARCHAR(120), training_time VARCHAR(40) NULL,
  joined_on DATE NOT NULL,
  CONSTRAINT fk_members_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
