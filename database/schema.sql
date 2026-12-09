@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS equipment (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
  name VARCHAR(140) NOT NULL, category VARCHAR(100), purchase_date DATE NULL,
  condition_status ENUM('good','needs_repair','out_of_service') NOT NULL DEFAULT 'good', location VARCHAR(120),
+ status ENUM('active','inactive') NOT NULL DEFAULT 'active',
  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS maintenance (
