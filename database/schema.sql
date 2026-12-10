@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS memberships (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
  member_id BIGINT UNSIGNED NOT NULL, plan_id BIGINT UNSIGNED NOT NULL,
  start_date DATE NOT NULL, end_date DATE NOT NULL,
- status ENUM('active','expired','cancelled','pending') NOT NULL DEFAULT 'pending',
+ status ENUM('active','expired','cancelled','pending','inactive') NOT NULL DEFAULT 'pending',
  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
  FOREIGN KEY(member_id) REFERENCES members(id), FOREIGN KEY(plan_id) REFERENCES membership_plans(id),
  INDEX idx_membership_member_status(member_id,status), INDEX idx_membership_end(end_date)
@@ -92,6 +92,17 @@ CREATE TABLE IF NOT EXISTS maintenance (
  maintenance_date DATE NOT NULL, cost DECIMAL(10,2) DEFAULT 0,
  status ENUM('scheduled','in_progress','completed') NOT NULL DEFAULT 'scheduled',
  FOREIGN KEY(equipment_id) REFERENCES equipment(id)
+);
+CREATE TABLE IF NOT EXISTS plan_requests (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ member_id BIGINT UNSIGNED NOT NULL, plan_id BIGINT UNSIGNED NOT NULL,
+ note VARCHAR(255) NULL,
+ status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+ reviewed_by BIGINT UNSIGNED NULL, reviewed_at DATETIME NULL,
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(member_id) REFERENCES members(id), FOREIGN KEY(plan_id) REFERENCES membership_plans(id),
+ FOREIGN KEY(reviewed_by) REFERENCES users(id),
+ INDEX idx_plan_request_status(status)
 );
 
 -- Demo account passwords are all: ChangeMe123!

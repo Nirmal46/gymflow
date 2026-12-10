@@ -150,6 +150,35 @@ app.get('/api/dashboard', auth, asyncRoute(async (req, res) => {
             latestProgress
         });
     }
+    if (req.user.role === 'trainer') {
+        const t = await one('SELECT id FROM trainers WHERE user_id=?', [req.user.id]);
+        if (!t) return res.json({ assignedMembers: 0, workoutPlans: 0, dueSoon: 0, totalAssignments: 0, progressLogs: 0, checkinsToday: 0, members: [], recentPlans: [], dueList: [] });
+        const [assigned, plans, due, assignments, progress, checkins, members, recentPlans, dueList] = await Promise.all([
+            one('SELECT COUNT(*) count FROM trainer_assignments WHERE trainer_id=?', [t.id]),
+            one('SELECT COUNT(*) count FROM workout_plans WHERE trainer_id=?', [t.id]),
+            one("SELECT COUNT(*) count FROM workout_assignments wa JOIN workout_plans wp ON wp.id=wa.workout_plan_id WHERE wp.trainer_id=? AND wa.target_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(),INTERVAL 7 DAY)", [t.id]),
+            one('SELECT COUNT(*) count FROM workout_assignments wa JOIN workout_plans wp ON wp.id=wa.workout_plan_id WHERE wp.trainer_id=?', [t.id]),
+            one('SELECT COUNT(*) count FROM fitness_progress fp JOIN trainer_assignments ta ON ta.member_id=fp.member_id WHERE ta.trainer_id=?', [t.id]),
+            one('SELECT COUNT(*) count FROM attendance a JOIN trainer_assignments ta ON ta.member_id=a.member_id WHERE ta.trainer_id=? AND DATE(a.check_in)=CURDATE()', [t.id]),
+            q(`SELECT u.full_name name, m.training_time, ta.assigned_at FROM trainer_assignments ta
+               JOIN members m ON m.id=ta.member_id JOIN users u ON u.id=m.user_id
+               WHERE ta.trainer_id=? ORDER BY ta.assigned_at DESC`, [t.id]),
+            q(`SELECT wp.title, wp.difficulty, wp.created_at,
+                  (SELECT COUNT(*) FROM workout_assignments wa WHERE wa.workout_plan_id=wp.id) assigned
+               FROM workout_plans wp WHERE wp.trainer_id=? ORDER BY wp.created_at DESC LIMIT 5`, [t.id]),
+            q(`SELECT wp.title, wa.target_date, u.full_name member_name
+               FROM workout_assignments wa
+               JOIN workout_plans wp ON wp.id=wa.workout_plan_id
+               JOIN members m ON m.id=wa.member_id JOIN users u ON u.id=m.user_id
+               WHERE wp.trainer_id=? AND wa.target_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(),INTERVAL 7 DAY)
+               ORDER BY wa.target_date ASC LIMIT 5`, [t.id])
+        ]);
+        return res.json({
+            assignedMembers: assigned.count, workoutPlans: plans.count, dueSoon: due.count,
+            totalAssignments: assignments.count, progressLogs: progress.count, checkinsToday: checkins.count,
+            members, recentPlans, dueList
+        });
+    }
     const [members, active, trainers, revenue, today, expiring] = await Promise.all([
         one('SELECT COUNT(*) count FROM members'), one("SELECT COUNT(*) count FROM memberships WHERE status='active' AND end_date>=CURDATE()"), one('SELECT COUNT(*) count FROM trainers'), one("SELECT COALESCE(SUM(amount),0) total FROM payments WHERE status='paid' AND MONTH(paid_at)=MONTH(CURRENT_DATE()) AND YEAR(paid_at)=YEAR(CURRENT_DATE())"), one('SELECT COUNT(*) count FROM attendance WHERE DATE(check_in)=CURDATE()'), one("SELECT COUNT(*) count FROM memberships WHERE status='active' AND end_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(),INTERVAL 7 DAY)")]);
     res.json({ members: members.count, activeMemberships: active.count, trainers: trainers.count, monthlyRevenue: revenue.total, todayAttendance: today.count, expiringSoon: expiring.count });
@@ -177,6 +206,70 @@ app.put('/api/plans/:id', auth, allow('admin'), asyncRoute(async (req, res) => {
 app.get('/api/memberships', auth, asyncRoute(async (req, res) => { await q("UPDATE memberships SET status='expired' WHERE status='active' AND end_date<CURDATE()"); let sql = `SELECT ms.id,ms.member_id,u.full_name member_name,ms.plan_id,p.name plan_name,ms.start_date,ms.end_date,ms.status FROM memberships ms JOIN members m ON m.id=ms.member_id JOIN users u ON u.id=m.user_id JOIN membership_plans p ON p.id=ms.plan_id`; let params = []; if (req.user.role === 'member') { sql += ' WHERE m.user_id=?'; params.push(req.user.id); } res.json(await q(sql + ' ORDER BY ms.id DESC', params)); }));
 app.post('/api/memberships', auth, allow('admin'), asyncRoute(async (req, res) => { const { member_id, plan_id, start_date } = req.body; const p = await one("SELECT duration_days FROM membership_plans WHERE id=? AND status='active'", [plan_id]); if (!p || !positiveId(member_id)) return res.status(400).json({ message: 'Choose a valid member and active plan' }); const start = start_date || new Date().toISOString().slice(0, 10); const r = await q("INSERT INTO memberships(member_id,plan_id,start_date,end_date,status) VALUES(?,?,?,DATE_ADD(?,INTERVAL ? DAY),'active')", [member_id, plan_id, start, start, p.duration_days]); res.status(201).json({ id: r.insertId, message: 'Membership created' }); }));
 app.post('/api/memberships/:id/renew', auth, allow('admin'), asyncRoute(async (req, res) => { const ms = await one("SELECT member_id,plan_id,end_date FROM memberships WHERE id=?", [req.params.id]); if (!ms) return res.status(404).json({ message: 'Membership not found' }); const p = await one('SELECT duration_days FROM membership_plans WHERE id=?', [ms.plan_id]); const r = await q("INSERT INTO memberships(member_id,plan_id,start_date,end_date,status) VALUES(?,?,GREATEST(CURDATE(),DATE_ADD(?,INTERVAL 1 DAY)),DATE_ADD(GREATEST(CURDATE(),DATE_ADD(?,INTERVAL 1 DAY)),INTERVAL ? DAY),'active')", [ms.member_id, ms.plan_id, ms.end_date, ms.end_date, p.duration_days]); res.status(201).json({ id: r.insertId, message: 'Membership renewed' }); }));
+app.put('/api/memberships/:id', auth, allow('admin'), asyncRoute(async (req, res) => {
+    if (!positiveId(req.params.id)) return res.status(400).json({ message: 'Invalid membership ID' });
+    const ms = await one('SELECT id, end_date FROM memberships WHERE id=?', [req.params.id]);
+    if (!ms) return res.status(404).json({ message: 'Membership not found' });
+    const status = req.body?.status === 'active' ? (ms.end_date >= new Date().toISOString().slice(0, 10) ? 'active' : 'expired') : req.body?.status;
+    if (!['active', 'expired', 'cancelled', 'pending', 'inactive'].includes(status)) return res.status(400).json({ message: 'Valid status is required' });
+    await q('UPDATE memberships SET status=? WHERE id=?', [status, req.params.id]);
+    res.json({ message: 'Membership updated', status });
+}));
+app.delete('/api/memberships/:id', auth, allow('admin'), asyncRoute(async (req, res) => {
+    if (!positiveId(req.params.id)) return res.status(400).json({ message: 'Invalid membership ID' });
+    const r = await q("UPDATE memberships SET status='inactive' WHERE id=?", [req.params.id]);
+    if (!r.affectedRows) return res.status(404).json({ message: 'Membership not found' });
+    res.json({ message: 'Membership archived; historical records retained' });
+}));
+// US12 Plan requests — members ask for a plan, admin approves or rejects
+app.get('/api/plan-requests', auth, asyncRoute(async (req, res) => {
+    let sql = `SELECT pr.id, pr.member_id, mu.full_name member_name, pr.plan_id, p.name plan_name, p.price, p.duration_days,
+                      pr.note, pr.status, pr.created_at, pr.reviewed_at, ru.full_name reviewed_by_name
+               FROM plan_requests pr
+               JOIN members m ON m.id=pr.member_id JOIN users mu ON mu.id=m.user_id
+               JOIN membership_plans p ON p.id=pr.plan_id
+               LEFT JOIN users ru ON ru.id=pr.reviewed_by`;
+    const params = [];
+    if (req.user.role === 'member') { sql += ' WHERE m.user_id=?'; params.push(req.user.id); }
+    sql += " ORDER BY (pr.status='pending') DESC, pr.id DESC";
+    res.json(await q(sql, params));
+}));
+app.post('/api/plan-requests', auth, allow('member'), asyncRoute(async (req, res) => {
+    const { plan_id, note } = req.body || {};
+    if (!positiveId(plan_id)) return res.status(400).json({ message: 'Choose a plan to request' });
+    const plan = await one("SELECT id FROM membership_plans WHERE id=? AND status='active'", [plan_id]);
+    if (!plan) return res.status(400).json({ message: 'That plan is not available' });
+    const me = await one('SELECT id FROM members WHERE user_id=?', [req.user.id]);
+    if (!me) return res.status(403).json({ message: 'Member profile is required' });
+    const dup = await one("SELECT id FROM plan_requests WHERE member_id=? AND plan_id=? AND status='pending'", [me.id, plan_id]);
+    if (dup) return res.status(409).json({ message: 'You already have a pending request for this plan' });
+    const r = await q('INSERT INTO plan_requests(member_id,plan_id,note) VALUES(?,?,?)', [me.id, plan_id, note || null]);
+    res.status(201).json({ id: r.insertId, message: 'Plan request sent to the admin' });
+}));
+app.post('/api/plan-requests/:id/approve', auth, allow('admin'), asyncRoute(async (req, res) => {
+    if (!positiveId(req.params.id)) return res.status(400).json({ message: 'Invalid request ID' });
+    const pr = await one('SELECT * FROM plan_requests WHERE id=?', [req.params.id]);
+    if (!pr) return res.status(404).json({ message: 'Plan request not found' });
+    if (pr.status !== 'pending') return res.status(409).json({ message: 'This request has already been handled' });
+    const plan = await one('SELECT duration_days FROM membership_plans WHERE id=?', [pr.plan_id]);
+    if (!plan) return res.status(400).json({ message: 'The requested plan no longer exists' });
+    const c = await db.getConnection();
+    try {
+        await c.beginTransaction();
+        await c.execute("INSERT INTO memberships(member_id,plan_id,start_date,end_date,status) VALUES(?,?,CURDATE(),DATE_ADD(CURDATE(),INTERVAL ? DAY),'active')", [pr.member_id, pr.plan_id, plan.duration_days]);
+        await c.execute("UPDATE plan_requests SET status='approved', reviewed_by=?, reviewed_at=NOW() WHERE id=?", [req.user.id, pr.id]);
+        await c.commit();
+    } catch (e) { await c.rollback(); throw e; } finally { c.release(); }
+    res.json({ message: 'Request approved and the membership is now active' });
+}));
+app.post('/api/plan-requests/:id/reject', auth, allow('admin'), asyncRoute(async (req, res) => {
+    if (!positiveId(req.params.id)) return res.status(400).json({ message: 'Invalid request ID' });
+    const pr = await one('SELECT id, status FROM plan_requests WHERE id=?', [req.params.id]);
+    if (!pr) return res.status(404).json({ message: 'Plan request not found' });
+    if (pr.status !== 'pending') return res.status(409).json({ message: 'This request has already been handled' });
+    await q("UPDATE plan_requests SET status='rejected', reviewed_by=?, reviewed_at=NOW() WHERE id=?", [req.user.id, pr.id]);
+    res.json({ message: 'Request rejected' });
+}));
 // US04 payments
 app.get('/api/payments', auth, asyncRoute(async (req, res) => { let sql = 'SELECT p.*,u.full_name member_name FROM payments p JOIN members m ON m.id=p.member_id JOIN users u ON u.id=m.user_id'; let params = []; if (req.user.role === 'member') { sql += ' WHERE m.user_id=?'; params.push(req.user.id); } res.json(await q(sql + ' ORDER BY p.paid_at DESC LIMIT 300', params)); }));
 app.post('/api/payments', auth, asyncRoute(async (req, res) => { const { member_id, amount, method, membership_id, reference_no } = req.body; let target = member_id; if (req.user.role === 'member') { target = await one('SELECT id FROM members WHERE user_id=?', [req.user.id]); target = target?.id; } if (!positiveId(target) || !Number.isFinite(+amount) || +amount <= 0 || !['cash', 'card', 'bank_transfer', 'online'].includes(method)) return res.status(400).json({ message: 'Valid member, positive amount and payment method are required' }); const r = await q("INSERT INTO payments(member_id,membership_id,amount,method,reference_no,status) VALUES(?,?,?,?,?,'paid')", [target, membership_id || null, +amount, method, reference_no || null]); res.status(201).json({ id: r.insertId, message: 'Payment recorded' }); }));

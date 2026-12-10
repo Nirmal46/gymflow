@@ -565,6 +565,21 @@ button {
     color: #344239
 }
 
+.table-title {
+    margin: 20px 0 9px
+}
+
+.table-title:first-child {
+    margin-top: 0
+}
+
+.table-title h3 {
+    font-size: 12px;
+    color: #344239;
+    font-weight: 700;
+    letter-spacing: .2px
+}
+
 .table-wrap {
     background: #fff;
     border: 1px solid #e8ede8;
@@ -617,6 +632,7 @@ tbody tr:hover {
 
 .status.expired,
 .status.inactive,
+.status.rejected,
 .status.out_of_service {
     background: #fbeeee;
     color: #ae6262
